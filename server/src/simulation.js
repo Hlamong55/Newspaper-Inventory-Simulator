@@ -1,7 +1,13 @@
-// server/src/simulation.js
-// Newspaper Seller Problem simulation engine.
-// Pure JavaScript (no Express dependency) so it can be tested independently.
 
+/**
+ * NewsLab - Newspaper Seller Simulation
+ * Random Number Generation: LCG
+ * Method: Linear Congruential Generator
+ */
+
+// ------------------------------------------
+// 1. Day Type Probabilities
+// ------------------------------------------
 const DAY_TYPES = [
   { name: "Good", prob: 0.35 },
   { name: "Fair", prob: 0.45 },
@@ -10,87 +16,188 @@ const DAY_TYPES = [
 
 const DEMANDS = [40, 50, 60, 70, 80, 90, 100];
 
-// Conditional probabilities P(demand | day type), in DEMANDS order.
+// ------------------------------------------
+// 2. Demand Probability Distribution
+// ------------------------------------------
 const DEMAND_PROBS = {
   Good: [0.03, 0.05, 0.15, 0.20, 0.35, 0.15, 0.07],
   Fair: [0.10, 0.18, 0.40, 0.20, 0.08, 0.04, 0.00],
   Poor: [0.44, 0.22, 0.16, 0.12, 0.06, 0.00, 0.00],
 };
 
+// ------------------------------------------
+// 3. Default Simulation Parameters
+// ------------------------------------------
 const DEFAULTS = {
   orderSize: 70,
   days: 20,
   cost: 0.33,
   price: 0.50,
   scrap: 0.05,
-  seed: null, // Empty input generates a seed; the response returns it.
+  seed: null,
 };
 
-const round2 = (value) => Math.round((value + Number.EPSILON) * 100) / 100;
+// ------------------------------------------
+// 4. LCG Parameters
+// ------------------------------------------
+const LCG = {
+  a: 1103515245,
+  c: 12345,
+  m: 2147483648,
+};
 
-// Mulberry32 PRNG. Seed 0 is valid and different from seed 1.
-function makeRng(seed) {
-  let state = Number(seed) >>> 0;
-  return function () {
-    state = (state + 0x6d2b79f5) | 0;
-    let t = Math.imul(state ^ (state >>> 15), 1 | state);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+const round2 = (value) =>
+  Math.round((value + Number.EPSILON) * 100) / 100;
+
+// ------------------------------------------
+// 5. Linear Congruential Generator
+// Formula: X(n+1) = (a*X(n) + c) mod m
+// ------------------------------------------
+function makeLcg(seed) {
+  let state = Number(seed) % LCG.m;
+
+  return function nextRandom() {
+    // Exact integer multiplication modulo 2^31
+    state =
+      (Math.imul(LCG.a, state) + LCG.c) &
+      (LCG.m - 1);
+
+    return state / LCG.m;
   };
 }
 
-// A six-decimal random number, used BOTH for selection and display.
-// This eliminates rounded-RN/category mismatches in the results table.
-function drawRandom(rng) {
-  return Math.floor(rng() * 1000000) / 1000000;
+// ------------------------------------------
+// 6. Generate Random Digits (00-99)
+// ------------------------------------------
+function drawRandomDigit(rng) {
+  return Math.floor(rng() * 100);
 }
 
-// Inverse-transform sampling: probability intervals are [start, end).
-function pick(r, probabilities) {
-  const randomInt = Math.round(r * 1_000_000);
-  let cumulative = 0;
+// ------------------------------------------
+// 7. Select Outcome Using Probability
+// 00 is interpreted as 100 in the
+// textbook random-digit assignment.
+// ------------------------------------------
+function pickDigit(digit, probabilities) {
+  const tableDigit = digit === 0 ? 100 : digit;
+
+  let end = 0;
 
   for (let i = 0; i < probabilities.length; i++) {
-    cumulative += Math.round(probabilities[i] * 1_000_000);
+    end += Math.round(probabilities[i] * 100);
 
-    if (randomInt < cumulative) return i;
+    if (tableDigit <= end) {
+      return i;
+    }
   }
 
-  return probabilities.length - 1;
+  throw new Error(
+    "Probability table does not cover digits 01-100"
+  );
 }
 
-// Course-model daily profit includes opportunity cost for unmet demand.
-// Note: this is different from conventional accounting profit.
-function dailyProfit({ demand, orderSize, cost, price, scrap }) {
+// ------------------------------------------
+// 8. Daily Profit Calculation
+// ------------------------------------------
+function dailyProfit({
+  demand,
+  orderSize,
+  cost,
+  price,
+  scrap,
+}) {
   const sold = Math.min(demand, orderSize);
-  const unsold = Math.max(orderSize - demand, 0);
-  const shortage = Math.max(demand - orderSize, 0);
-  const revenue = sold * price;
-  const buyCost = orderSize * cost;
-  const lostProfit = shortage * (price - cost);
-  const salvage = unsold * scrap;
-  const profit = revenue - buyCost - lostProfit + salvage;
 
-  return { sold, unsold, shortage, revenue, buyCost, lostProfit, salvage, profit };
+  const unsold = Math.max(orderSize - demand, 0);
+
+  const shortage = Math.max(demand - orderSize, 0);
+
+  const revenue = sold * price;
+
+  const buyCost = orderSize * cost;
+
+  const lostProfit = shortage * (price - cost);
+
+  const salvage = unsold * scrap;
+
+  const profit =
+    revenue - buyCost - lostProfit + salvage;
+
+  return {
+    sold,
+    unsold,
+    shortage,
+    revenue,
+    buyCost,
+    lostProfit,
+    salvage,
+    profit,
+  };
 }
 
+// ------------------------------------------
+// 9. Resolve Simulation Seed
+// ------------------------------------------
+function resolveSeed(value) {
+  if (
+    value === null ||
+    value === undefined ||
+    value === ""
+  ) {
+    return Date.now() % LCG.m;
+  }
+
+  return Number(value) % LCG.m;
+}
+
+// ------------------------------------------
+// 10. Main Newspaper Simulation
+// ------------------------------------------
 function simulate(input = {}) {
   const p = { ...DEFAULTS, ...input };
-  const seed = p.seed === null || p.seed === undefined || p.seed === ""
-    ? Math.floor(Math.random() * 4294967296)
-    : Number(p.seed);
-  const rng = makeRng(seed);
+
+  const seed = resolveSeed(p.seed);
+
+  const rng = makeLcg(seed);
+
   const dayProbs = DAY_TYPES.map((d) => d.prob);
 
   const rows = [];
-  const totals = { revenue: 0, cost: 0, lost: 0, salvage: 0, profit: 0 };
-  const dayCount = { Good: 0, Fair: 0, Poor: 0 };
+
+  const totals = {
+    revenue: 0,
+    cost: 0,
+    lost: 0,
+    salvage: 0,
+    profit: 0,
+  };
+
+  const dayCount = {
+    Good: 0,
+    Fair: 0,
+    Poor: 0,
+  };
 
   for (let day = 1; day <= p.days; day++) {
-    const rn1 = drawRandom(rng);
-    const dayType = DAY_TYPES[pick(rn1, dayProbs)].name;
-    const rn2 = drawRandom(rng);
-    const demand = DEMANDS[pick(rn2, DEMAND_PROBS[dayType])];
+
+    // Generate random digit for day type
+    const dayDigit = drawRandomDigit(rng);
+
+    const dayType = DAY_TYPES[
+      pickDigit(dayDigit, dayProbs)
+    ].name;
+
+    // Generate random digit for demand
+    const demandDigit = drawRandomDigit(rng);
+
+    const demand = DEMANDS[
+      pickDigit(
+        demandDigit,
+        DEMAND_PROBS[dayType]
+      )
+    ];
+
+    // Calculate daily profit
     const d = dailyProfit({
       demand,
       orderSize: p.orderSize,
@@ -99,23 +206,35 @@ function simulate(input = {}) {
       scrap: p.scrap,
     });
 
+    // Update totals
     totals.revenue += d.revenue;
     totals.cost += d.buyCost;
     totals.lost += d.lostProfit;
     totals.salvage += d.salvage;
     totals.profit += d.profit;
+
     dayCount[dayType]++;
 
+    // Store daily results
     rows.push({
       day,
-      rn1,
+
+      // Backward compatibility with existing UI
+      rn1: dayDigit / 100,
       dayType,
-      rn2,
+      rn2: demandDigit / 100,
+
+      // LCG random digits for textbook tables
+      dayDigit,
+      demandDigit,
+
       demand,
       orderSize: p.orderSize,
+
       sold: d.sold,
       unsold: d.unsold,
       shortage: d.shortage,
+
       revenue: round2(d.revenue),
       buyCost: round2(d.buyCost),
       lostProfit: round2(d.lostProfit),
@@ -125,28 +244,43 @@ function simulate(input = {}) {
   }
 
   return {
-    params: { ...p, seed }, // Actual seed makes even an unseeded run reproducible.
+    params: {
+      ...p,
+      seed,
+    },
+
     rows,
+
     summary: {
       totalRevenue: round2(totals.revenue),
       totalCost: round2(totals.cost),
       totalLostProfit: round2(totals.lost),
       totalSalvage: round2(totals.salvage),
       totalProfit: round2(totals.profit),
-      avgProfitPerDay: round2(totals.profit / p.days),
+
+      avgProfitPerDay: round2(
+        totals.profit / p.days
+      ),
+
       dayCount,
     },
   };
 }
 
-// Compare all order sizes using identical random draws (common random numbers).
+// ------------------------------------------
+// 11. Compare Different Order Quantities
+// Same LCG sequence for each order quantity
+// ------------------------------------------
 function compare(input = {}, orderSizes = DEMANDS) {
-  const seed = input.seed === null || input.seed === undefined || input.seed === ""
-    ? Math.floor(Math.random() * 4294967296)
-    : Number(input.seed);
+  const seed = resolveSeed(input.seed);
 
   const results = orderSizes.map((orderSize) => {
-    const { summary } = simulate({ ...input, orderSize, seed });
+    const { summary } = simulate({
+      ...input,
+      orderSize,
+      seed,
+    });
+
     return {
       orderSize,
       totalProfit: summary.totalProfit,
@@ -154,14 +288,31 @@ function compare(input = {}, orderSizes = DEMANDS) {
     };
   });
 
-  const best = results.reduce((a, b) => (b.totalProfit > a.totalProfit ? b : a));
-  return { seed, days: input.days ?? DEFAULTS.days, results, best };
+  const best = results.reduce((a, b) =>
+    b.totalProfit > a.totalProfit ? b : a
+  );
+
+  return {
+    seed,
+    days: input.days ?? DEFAULTS.days,
+    results,
+    best,
+  };
 }
 
+// ------------------------------------------
+// 12. Export Simulation Functions
+// ------------------------------------------
 module.exports = {
   simulate,
   compare,
   dailyProfit,
+
+  makeLcg,
+  drawRandomDigit,
+  pickDigit,
+  LCG,
+
   DAY_TYPES,
   DEMANDS,
   DEMAND_PROBS,
