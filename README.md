@@ -46,7 +46,7 @@ decision-making.
 - Professional and responsive dashboard.
 - Configurable simulation parameters.
 - Monte Carlo simulation.
-- Seed-based random number generation.
+- Linear Congruential Generator (LCG) for seed-based pseudo-random number generation.
 - Reproducible simulation results.
 - Six-decimal random number precision.
 - Accurate probability boundary selection.
@@ -143,9 +143,9 @@ newspaper-sim/
 1. The user enters the simulation parameters.
 2. The frontend sends the parameters to the backend.
 3. The backend validates the input values.
-4. Two random numbers are generated for each simulated day.
-5. The first random number determines the day type.
-6. The second random number determines newspaper demand.
+4. Two pseudo-random digits are generated for each simulated day using the LCG.
+5. The first random digit determines the day type.
+6. The second random digit determines newspaper demand.
 7. Revenue, expenses, and daily profit are calculated.
 8. The backend returns the simulation results to the frontend.
 9. The frontend displays the results using summary cards,
@@ -166,6 +166,55 @@ newspaper-sim/
 | Random Seed | Optional |
 
 All monetary values are expressed in USD.
+
+---
+
+## Linear Congruential Generator (LCG)
+
+The backend uses the Linear Congruential Generator (LCG) to produce
+pseudo-random numbers for the simulation.
+
+The LCG formula is:
+
+```text
+X(n+1) = (a * X(n) + c) mod m
+```
+
+The implemented parameters are:
+
+| Parameter | Value | Description |
+|---|---:|---|
+| Initial Seed (X0) | User-provided or automatically generated | Starting value |
+| Multiplier (a) | 1103515245 | Multiplier constant |
+| Increment (c) | 12345 | Increment constant |
+| Modulus (m) | 2147483648 (2^31) | Modulus |
+
+Each generated state is normalized by dividing it by the modulus:
+
+```text
+U = X(n+1) / m
+```
+
+The normalized value is converted into a two-digit random number:
+
+```text
+Random Digit = floor(U * 100)
+```
+
+The generated digit ranges from 00 to 99. The two-digit value is
+displayed in the simulation results. For probability-table lookup,
+a generated digit of 00 is treated as 100 to match the 1–100
+random-digit intervals.
+
+For each simulated day, the generator produces two random digits:
+the first selects the day type (Good, Fair, or Poor), and the second
+selects the newspaper demand based on that day type.
+
+The LCG implementation is located in `server/src/simulation.js`.
+Using the same seed and the same simulation parameters produces
+the same random-number sequence and repeatable simulation results.
+If the seed is left blank, the backend generates one using
+`Date.now() % m` and returns the actual seed with the results.
 
 ---
 
